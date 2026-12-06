@@ -1,0 +1,181 @@
+:root {
+  --paper: #eceff3;
+  --sheet: #f8f9fb;
+  --ink: #15202b;
+  --muted: #566676;
+  --rule: #c9d1da;
+  --seal: #7b2d3b;
+  --right: #8a5f0e;
+  --refund: #1f6b58;
+  --focus: #2457c5;
+  --font: "Archivo", system-ui, sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font);
+  font-size: 16px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+
+a { color: inherit; text-underline-offset: 3px; }
+a:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 2px; }
+
+h2 {
+  font-size: 1.125rem;
+  font-weight: 700;
+  font-stretch: 100%;
+  margin: 0 0 0.5rem;
+}
+
+/* ---------- masthead ---------- */
+.masthead {
+  max-width: 1160px;
+  margin: 0 auto;
+  padding: 3rem 1.5rem 2rem;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 2.5rem;
+  align-items: end;
+}
+
+.wordmark {
+  margin: 0;
+  font-size: clamp(4rem, 11vw, 8.5rem);
+  line-height: 0.82;
+  font-weight: 900;
+  font-stretch: 125%;
+  letter-spacing: -0.02em;
+  grid-row: span 2;
+}
+
+.lede {
+  margin: 0;
+  max-width: 58ch;
+  font-size: 1.125rem;
+  line-height: 1.5;
+}
+
+.sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.5rem;
+  margin-top: 0.75rem;
+  font-size: 0.9375rem;
+  color: var(--muted);
+}
+
+/* ---------- layout ---------- */
+.layout {
+  max-width: 1160px;
+  margin: 0 auto;
+  padding: 0 1.5rem 4rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr);
+  gap: 2.5rem;
+  border-top: 2px solid var(--ink);
+  padding-top: 1.5rem;
+}
+
+.section-head { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; flex-wrap: wrap; }
+.status { margin: 0; color: var(--muted); font-size: 0.9375rem; }
+.status.error { color: var(--seal); }
+
+.note { color: var(--muted); font-size: 0.875rem; margin: 0 0 1rem; max-width: 60ch; }
+
+.side > section + section { margin-top: 2.25rem; }
+
+/* ---------- call slips ---------- */
+.slips { list-style: none; margin: 0.5rem 0 0; padding: 0; display: grid; gap: 0.75rem; }
+
+.slip {
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-left: 6px solid var(--seal);
+  border-radius: 4px;
+  padding: 1rem 1.25rem 0.875rem;
+}
+.slip[data-state="right"] { border-left-color: var(--right); }
+.slip[data-state="wrong"], .slip[data-state="unrevealed"] { border-left-color: var(--refund); }
+
+.slip-top { display: flex; align-items: baseline; gap: 0.75rem; flex-wrap: wrap; }
+.slip-id { font-weight: 800; font-stretch: 112%; font-size: 1.125rem; }
+.slip-seller { color: var(--muted); }
+.verdict {
+  margin-left: auto;
+  font-weight: 700;
+  font-size: 0.9375rem;
+  color: var(--seal);
+}
+.slip[data-state="right"] .verdict { color: var(--right); }
+.slip[data-state="wrong"] .verdict, .slip[data-state="unrevealed"] .verdict { color: var(--refund); }
+
+.claim { margin: 0.5rem 0 0.75rem; font-size: 1.0625rem; }
+.claim.sealed { color: var(--muted); }
+.seal-hash { font-size: 0.8125rem; color: var(--muted); word-break: break-all; }
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.5rem 1rem;
+  margin: 0;
+}
+.facts div { min-width: 0; }
+.facts dt { font-size: 0.8125rem; color: var(--muted); }
+.facts dd { margin: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* the price track: entry, target and exit on one scale */
+.track { margin: 0.875rem 0 0.25rem; }
+.track svg { display: block; width: 100%; height: 32px; overflow: visible; }
+.track .axis { stroke: var(--rule); stroke-width: 2; }
+.track .zone { fill: var(--right); opacity: 0.14; }
+.track .target { stroke: var(--right); stroke-width: 2; }
+.track .entry { fill: var(--sheet); stroke: var(--ink); stroke-width: 2; }
+.track .exit { fill: var(--ink); }
+.slip[data-state="right"] .track .exit { fill: var(--right); }
+.slip[data-state="wrong"] .track .exit { fill: var(--refund); }
+.legend { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; margin: 0.25rem 0 0; font-size: 0.8125rem; color: var(--muted); }
+.legend span::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 0.375rem; vertical-align: 0; }
+.legend .k-entry::before { border: 2px solid var(--ink); border-radius: 50%; width: 7px; height: 7px; }
+.legend .k-target::before { width: 2px; height: 11px; background: var(--right); vertical-align: -1px; }
+.legend .k-exit::before { background: var(--ink); transform: rotate(45deg) scale(0.85); }
+.slip[data-state="right"] .legend .k-exit::before { background: var(--right); }
+.slip[data-state="wrong"] .legend .k-exit::before { background: var(--refund); }
+
+.links { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; margin-top: 0.75rem; font-size: 0.8125rem; color: var(--muted); }
+
+/* ---------- ledger ---------- */
+.ledger { width: 100%; border-collapse: collapse; font-size: 0.9375rem; }
+.ledger th { text-align: left; font-weight: 600; color: var(--muted); font-size: 0.8125rem; border-bottom: 1px solid var(--rule); padding: 0.375rem 0.5rem 0.375rem 0; }
+.ledger td { padding: 0.5rem 0.5rem 0.5rem 0; border-bottom: 1px solid var(--rule); vertical-align: top; }
+.ledger .num { text-align: right; }
+.ledger .ens { color: var(--muted); font-size: 0.8125rem; }
+.ledger .match { color: var(--refund); }
+.ledger .mismatch { color: var(--seal); }
+
+.totals { display: grid; grid-template-columns: 1fr auto; gap: 0.375rem 1rem; margin: 0; }
+.totals dt { color: var(--muted); }
+.totals dd { margin: 0; text-align: right; font-weight: 700; }
+
+.how { padding-left: 1.25rem; margin: 0 0 1rem; font-size: 0.9375rem; }
+.how li + li { margin-top: 0.375rem; }
+
+.empty { color: var(--muted); padding: 1.5rem 0; }
+
+/* ---------- small screens ---------- */
+@media (max-width: 860px) {
+  .masthead { grid-template-columns: 1fr; row-gap: 1rem; padding-top: 2rem; }
+  .wordmark { grid-row: auto; }
+  .layout { grid-template-columns: 1fr; }
+  .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .slip.fresh { animation: arrive 700ms ease-out; }
+  @keyframes arrive { from { background: #fff7e0; } to { background: var(--sheet); } }
+}

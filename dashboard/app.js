@@ -1,0 +1,212 @@
+// Ante dashboard: reads the HCS call feed and the escrow contract through Hedera's public mirror node,
+// and seller profiles from ENS on Sepolia. No backend; everything here is public data.
+import { ethers } from "./vendor/ethers.min.js";
+import { CONFIG } from "./config.js";
+
+const ABI = [
+  "function stats(address) view returns (uint32 wins, uint32 losses, uint32 noReveals, uint128 earned)",
+  "function hitRateBps(address) view returns (uint256)",
+  "function getCall(uint256) view returns ((address seller, bytes32 feedId, bytes32 commitHash, uint64 createdAt, uint64 buyDeadline, uint64 expiry, int64 entryPrice, int64 exitPrice, int32 expo, uint16 thresholdBps, int8 direction, uint8 status, uint128 price, uint128 escrowed, uint32 buyers))",
+];
+const iface = new ethers.Interface(ABI);
+const STATUS = ["None", "Open", "Won", "Lost", "NoReveal"];
+const MOCK = new URLSearchParams(location.search).has("mock");
+
+const $ = (id) => document.getElementById(id);
+const short = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`;
+const usd = (price, expo) => (Number(price) * 10 ** Number(expo)).toLocaleString("en-US", { style: "currency", currency: "USD" });
+const hbar = (tinybar) => `${(Number(tinybar) / 1e8).toLocaleString("en-US", { maximumFractionDigits: 2 })} HBAR`;
+const clock = (unix) => new Date(Number(unix) * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+$("link-market").href = `${CONFIG.hashscan}/contract/${CONFIG.market}`;
+$("link-topic").href = `${CONFIG.hashscan}/topic/${CONFIG.topic}`;
+
+// ---------- data access ----------
+async function readFeed() {
+  if (MOCK) return (await import("./mock.js")).feed();
+  const out = [];
+  let url = `${CONFIG.mirror}/api/v1/topics/${CONFIG.topic}/messages?limit=100&order=desc`;
+  for (let page = 0; page < 3 && url; page++) {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`mirror node answered ${res.status}`);
+    const body = await res.json();
+    for (const m of body.messages || []) {
+      try {
+        out.push({ seq: m.sequence_number, ts: m.consensus_timestamp, data: JSON.parse(atob(m.message)) });
+      } catch { /* not one of ours */ }
+    }
+    url = body.links?.next ? `${CONFIG.mirror}${body.links.next}` : null;
+  }
+  return out;
+}
+
+async function readContract(fn, args) {
+  if (MOCK) return (await import("./mock.js")).contract(fn, args);
+  const res = await fetch(`${CONFIG.mirror}/api/v1/contracts/call`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ to: CONFIG.market, data: iface.encodeFunctionData(fn, args), block: "latest", estimate: false }),
+  });
+  if (!res.ok) throw new Error(`contract read ${fn} failed (${res.status})`);
+  return iface.decodeFunctionResult(fn, (await res.json()).result);
+}
+
+const sepolia = new ethers.JsonRpcProvider(CONFIG.sepoliaRpc, ethers.Network.from("sepolia"), { staticNetwork: true });
+const ensCache = new Map();
+async function ensProfile(name) {
+  if (MOCK) return (await import("./mock.js")).ens(name);
+  if (ensCache.has(name)) return ensCache.get(name);
+  const p = (async () => {
+    const r = await sepolia.getResolver(name);
+    if (!r) return null;
+    return { address: await r.getAddress(), hitrate: (await r.getText("ante.hitrate")) || "" };
+  })().catch(() => null);
+  ensCache.set(name, p);
+  return p;
+}
+
+// ---------- rendering ----------
+const callCache = new Map(); // settled calls never change
+async function callState(id) {
+  if (callCache.has(id)) return callCache.get(id);
+  const [c] = await readContract("getCall", [id]);
+  const status = STATUS[Number(c.status)];
+  if (status !== "Open") callCache.set(id, c);
+  return c;
+}
+
+function trackSvg(entry, target, exit, expo, direction) {
+  const vals = [entry, target, exit ?? entry].map(Number);
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  const pad = (hi - lo || Math.abs(entry) * 0.002) * 0.25;
+  lo -= pad; hi += pad;
+  const W = 600, x = (v) => 12 + ((Number(v) - lo) / (hi - lo)) * (W - 24);
+  const zoneFrom = direction > 0 ? x(target) : 12, zoneTo = direction > 0 ? W - 12 : x(target);
+  return `<svg viewBox="0 0 ${W} 32" preserveAspectRatio="none" role="img" aria-label="Entry ${usd(entry, expo)}, target ${usd(target, expo)}${exit != null ? `, price at expiry ${usd(exit, expo)}` : ""}">
+    <rect class="zone" x="${zoneFrom}" y="6" width="${Math.max(0, zoneTo - zoneFrom)}" height="20" />
+    <line class="axis" x1="12" x2="${W - 12}" y1="16" y2="16" />
+    <line class="target" x1="${x(target)}" x2="${x(target)}" y1="4" y2="28" />
+    <circle class="entry" cx="${x(entry)}" cy="16" r="6" />
+    ${exit != null ? `<rect class="exit" x="${x(exit) - 6}" y="10" width="12" height="12" transform="rotate(45 ${x(exit)} 16)" />` : ""}
+  </svg>`;
+}
+
+function slipHtml(call, settled, chain) {
+  const id = call.callId;
+  const expo = call.entry.expo;
+  const status = chain ? STATUS[Number(chain.status)] : settled ? settled.result : "Open";
+  const state = { Open: "sealed", Won: "right", Lost: "wrong", NoReveal: "unrevealed" }[status] || "sealed";
+  const verdict = {
+    sealed: Date.now() / 1000 > Number(call.expiry) ? "Expired, waiting for reveal" : `Sealed until ${clock(call.expiry)}`,
+    right: "Right: seller paid",
+    wrong: "Wrong: buyers refunded",
+    unrevealed: "Never revealed: buyers refunded",
+  }[state];
+  const buyers = chain ? Number(chain.buyers) : null;
+
+  let claim, track = "";
+  const dir = settled?.direction ?? (chain && Number(chain.direction)) ?? 0;
+  const bps = settled?.thresholdBps ?? (chain && Number(chain.thresholdBps)) ?? 0;
+  if (dir) {
+    const target = (Number(call.entry.price) * (10_000 + dir * bps)) / 10_000;
+    const exit = settled?.exit?.price ?? (chain && Number(chain.exitPrice) ? chain.exitPrice : null);
+    claim = `<p class="claim">ETH ${dir > 0 ? "up" : "down"} at least ${(bps / 100).toFixed(2)}% by ${clock(call.expiry)}. Needed ${usd(target, expo)}${exit != null ? `, was ${usd(exit, expo)}` : ""}.</p>`;
+    track = `<div class="track">${trackSvg(call.entry.price, target, exit, expo, dir)}
+      <p class="legend"><span class="k-entry">Entry ${usd(call.entry.price, expo)}</span><span class="k-target">Needed ${usd(target, expo)}</span>${exit != null ? `<span class="k-exit">At expiry ${usd(exit, expo)}</span>` : ""}</p></div>`;
+  } else {
+    claim = `<p class="claim sealed">The prediction is sealed. Only buyers see it until expiry.<br><span class="seal-hash">Seal ${esc(call.commitHash)}</span></p>`;
+  }
+
+  return `<li class="slip" data-state="${state}" data-id="${esc(id)}">
+    <div class="slip-top">
+      <span class="slip-id">Call ${esc(id)}</span>
+      <span class="slip-seller">${esc(call.ens || short(call.seller))}</span>
+      <span class="verdict">${verdict}</span>
+    </div>
+    ${claim}
+    <dl class="facts">
+      <div><dt>Asset</dt><dd>${esc(call.feed)}</dd></div>
+      <div><dt>Price to see it</dt><dd>${hbar(call.priceTinybar)}</dd></div>
+      <div><dt>Entry price</dt><dd>${usd(call.entry.price, expo)}</dd></div>
+      <div><dt>Buyers</dt><dd>${buyers ?? "…"}</dd></div>
+    </dl>
+    ${track}
+    <div class="links">
+      <a href="${CONFIG.hashscan}/transaction/${esc(call.tx)}" target="_blank" rel="noopener">Sealed on Hedera</a>
+      ${settled ? `<a href="${CONFIG.hashscan}/transaction/${esc(settled.tx)}" target="_blank" rel="noopener">Settlement</a>` : ""}
+      <a href="${CONFIG.hashscan}/topic/${CONFIG.topic}" target="_blank" rel="noopener">Feed message ${esc(call.seq)}</a>
+    </div>
+  </li>`;
+}
+
+async function renderSellers(calls) {
+  const sellers = new Map();
+  for (const c of calls) if (!sellers.has(c.seller)) sellers.set(c.seller, c.ens);
+  const rows = await Promise.all(
+    [...sellers].map(async ([addr, ens]) => {
+      const [s, [hit], profile] = await Promise.all([readContract("stats", [addr]), readContract("hitRateBps", [addr]), ens ? ensProfile(ens) : null]);
+      const total = Number(s.wins) + Number(s.losses) + Number(s.noReveals);
+      const chainText = `${s.wins}/${total}`;
+      const ensText = profile?.hitrate || "";
+      const resolves = profile && profile.address?.toLowerCase() === addr.toLowerCase();
+      const ensCell = !ens
+        ? `<span class="ens">No name</span>`
+        : !resolves
+          ? `<span class="ens mismatch">Name doesn't point to this seller</span>`
+          : `<span class="ens ${ensText.startsWith(chainText + " ") ? "match" : ""}">${esc(ensText || "No record yet")}</span>`;
+      return `<tr>
+        <td>${ens ? `<a href="${CONFIG.ensApp}/${esc(ens)}" target="_blank" rel="noopener">${esc(ens)}</a>` : short(addr)}</td>
+        <td class="num">${chainText}</td>
+        <td class="num">${(Number(hit) / 100).toFixed(1)}%</td>
+        <td>${ensCell}</td>
+      </tr>`;
+    })
+  );
+  $("sellers").querySelector("tbody").innerHTML = rows.join("") || `<tr><td colspan="4" class="empty">No sellers yet.</td></tr>`;
+}
+
+function renderTotals(calls, settledById, complaints) {
+  const settled = [...settledById.values()];
+  const right = settled.filter((s) => s.result === "Won").length;
+  const wrong = settled.filter((s) => s.result === "Lost").length;
+  const items = [
+    ["Calls sealed", calls.length],
+    ["Settled right", right],
+    ["Settled wrong, refunded", wrong],
+    ["Still sealed", calls.length - settled.length],
+    ["Delivery complaints", complaints],
+  ];
+  $("totals").innerHTML = items.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
+}
+
+let seen = new Set();
+async function refresh() {
+  try {
+    const feed = await readFeed();
+    const calls = feed.filter((m) => m.data?.type === "call" && m.data.market?.toLowerCase() === CONFIG.market.toLowerCase()).map((m) => ({ ...m.data, seq: m.seq, ts: m.ts }));
+    const settledById = new Map(feed.filter((m) => m.data?.type === "settled").map((m) => [m.data.callId, m.data]));
+    const complaints = feed.filter((m) => m.data?.type === "undelivered").length;
+    calls.sort((a, b) => Number(b.callId) - Number(a.callId));
+
+    const shown = calls.slice(0, 25);
+    const chain = await Promise.all(shown.map((c) => callState(c.callId).catch(() => null)));
+    const html = shown.map((c, i) => slipHtml(c, settledById.get(c.callId), chain[i])).join("");
+    $("slips").innerHTML = html || `<li class="empty">No calls yet. Start the seller agent and its first call appears here within a few seconds.</li>`;
+    for (const el of $("slips").querySelectorAll(".slip")) {
+      if (seen.size && !seen.has(el.dataset.id)) el.classList.add("fresh");
+    }
+    seen = new Set(shown.map((c) => c.callId));
+
+    renderTotals(calls, settledById, complaints);
+    await renderSellers(calls);
+    $("status").textContent = `Updated ${new Date().toLocaleTimeString()}. Refreshes every ${CONFIG.refreshMs / 1000} s.`;
+    $("status").classList.remove("error");
+  } catch (e) {
+    $("status").textContent = `Couldn't read from Hedera (${e.message}). Retrying in ${CONFIG.refreshMs / 1000} s.`;
+    $("status").classList.add("error");
+  }
+}
+
+refresh();
+setInterval(refresh, CONFIG.refreshMs);
