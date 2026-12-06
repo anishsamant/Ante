@@ -131,7 +131,7 @@ async function deliveryMatches(delivery, keyHex, settled) {
 
 async function deliveryLine(call, settled, info) {
   const buyers = info.bought.length;
-  if (!buyers) return ""; // calls from before on-chain-feed delivery, or no buyers
+  if (!buyers) return { html: "", badge: "", cls: "" }; // calls from before on-chain-feed delivery, or no buyers
   const delivered = info.deliveries.length;
   const first = info.deliveries[0];
   const link = first ? ` <a href="${CONFIG.hashscan}/transaction/${esc(first.ts)}/message" target="_blank" rel="noopener">Delivery (feed message ${esc(first.seq)})</a>` : "";
@@ -139,6 +139,7 @@ async function deliveryLine(call, settled, info) {
   let text = delivered ? `Delivered to ${who}, encrypted.` : `Not delivered to ${who}.`;
   let cls = delivered === buyers ? "ok" : "warn";
   let title = "Sent on the public feed, encrypted so only the buyer can read it until settlement.";
+  let badge = delivered === buyers ? "Delivered, encrypted" : delivered ? "Partly delivered" : "Not delivered";
   if (settled && delivered) {
     // keys come from the seller's result message, or from a buyer if the seller withheld one
     const keys = [...(settled.deliveryKeys || []), ...info.buyerKeys];
@@ -150,14 +151,14 @@ async function deliveryLine(call, settled, info) {
     );
     const good = checks.filter((c) => c === true).length;
     const bad = checks.filter((c) => c === false).length;
-    if (bad) { text = `Delivery does not match the revealed call.`; cls = "warn"; }
-    else if (good === buyers) text = "Delivery verified: it matches the revealed call.";
+    if (bad) { text = `Delivery does not match the revealed call.`; cls = "warn"; badge = "Delivery mismatch"; }
+    else if (good === buyers) { text = "Delivery verified: it matches the revealed call."; badge = "Delivery verified"; }
     else if (good) text += " Verified against the revealed call.";
     if (good) title = "Decrypted in your browser with the key published at settlement, and compared with the revealed call.";
     if (info.buyerKeys.length) text += " The buyer published the key the seller withheld.";
   }
   if (info.complaints) text += ` ${info.complaints} complaint${info.complaints === 1 ? "" : "s"} filed.`;
-  return `<p class="delivery ${cls}" title="${title}">${text}${link}</p>`;
+  return { html: `<p class="delivery ${cls}" title="${title}">${text}${link}</p>`, badge, cls };
 }
 
 function trackSvg(entry, target, exit, expo, direction) {
@@ -176,7 +177,7 @@ function trackSvg(entry, target, exit, expo, direction) {
   </svg>`;
 }
 
-function slipHtml(call, settled, chain, deliveryHtml = "") {
+function slipHtml(call, settled, chain, delivery = { html: "", badge: "", cls: "" }) {
   const id = call.callId;
   const expo = call.entry.expo;
   const status = chain ? STATUS[Number(chain.status)] : settled ? settled.result : "Open";
@@ -209,7 +210,6 @@ function slipHtml(call, settled, chain, deliveryHtml = "") {
       <span class="verdict">${verdict}</span>
     </div>
     ${claim}
-    ${settled?.reason ? `<p class="reason">Seller's reasoning, unsealed at settlement: ${esc(settled.reason)}</p>` : ""}
     <dl class="facts">
       <div><dt>Asset</dt><dd>${esc(call.feed)}</dd></div>
       <div><dt>Price to see it</dt><dd>${hbar(call.priceTinybar)}</dd></div>
@@ -217,13 +217,17 @@ function slipHtml(call, settled, chain, deliveryHtml = "") {
       <div><dt>Buyers</dt><dd>${buyers ?? "…"}</dd></div>
     </dl>
     ${track}
-    ${deliveryHtml}
-    <div class="links">
+    <details class="more"${openIds.has(String(id)) ? " open" : ""}>
+      <summary>${delivery.badge ? `<span class="badge ${delivery.cls}">${delivery.badge}</span>` : ""}<span class="more-label">Details</span></summary>
+      ${settled?.reason ? `<p class="reason"><strong>Seller's reasoning</strong> (unsealed at settlement): ${esc(settled.reason)}</p>` : ""}
+      ${delivery.html}
+      <div class="links">
       <a href="${CONFIG.hashscan}/transaction/${esc(call.tx)}" target="_blank" rel="noopener">Sealed on Hedera</a>
       <a href="${CONFIG.hashscan}/transaction/${esc(call.ts)}/message" target="_blank" rel="noopener">Announcement (feed message ${esc(call.seq)})</a>
       ${settled ? `<a href="${CONFIG.hashscan}/transaction/${esc(settled.tx)}" target="_blank" rel="noopener">Settlement</a>` : ""}
       ${settled?.ts ? `<a href="${CONFIG.hashscan}/transaction/${esc(settled.ts)}/message" target="_blank" rel="noopener">Result (feed message ${esc(settled.seq)})</a>` : ""}
-    </div>
+      </div>
+    </details>
   </li>`;
 }
 
@@ -268,6 +272,12 @@ function renderTotals(calls, settledById, complaints) {
 }
 
 let seen = new Set();
+const openIds = new Set(); // cards whose details are open
+$("slips").addEventListener("toggle", (e) => {
+  const li = e.target.closest?.(".slip");
+  if (!li || !e.target.matches(".more")) return;
+  if (e.target.open) openIds.add(li.dataset.id); else openIds.delete(li.dataset.id);
+}, true);
 
 async function renderPage(scroll = false) {
   const pages = Math.max(1, Math.ceil(lastCalls.length / PAGE_SIZE));
