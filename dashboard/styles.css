@@ -86,6 +86,7 @@ h2 {
 .status { margin: 0; color: var(--muted); font-size: 0.9375rem; }
 .status.error { color: var(--seal); }
 
+.filter { margin: 0.5rem 0 0; padding: 0.625rem 0.875rem; background: var(--sheet); border: 1px solid var(--rule); border-radius: 4px; }
 .note { color: var(--muted); font-size: 0.875rem; margin: 0 0 1rem; max-width: 60ch; }
 
 .side > section + section { margin-top: 2.25rem; }

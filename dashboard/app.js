@@ -10,7 +10,9 @@ const ABI = [
 ];
 const iface = new ethers.Interface(ABI);
 const STATUS = ["None", "Open", "Won", "Lost", "NoReveal"];
-const MOCK = new URLSearchParams(location.search).has("mock");
+const params = new URLSearchParams(location.search);
+const MOCK = params.has("mock");
+const SELLER = (params.get("seller") || "").trim().toLowerCase(); // ?seller=name.eth or 0x address
 
 const $ = (id) => document.getElementById(id);
 const short = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`;
@@ -21,6 +23,14 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 
 $("link-market").href = `${CONFIG.hashscan}/contract/${CONFIG.market}`;
 $("link-topic").href = `${CONFIG.hashscan}/topic/${CONFIG.topic}`;
+if (SELLER) {
+  const p = document.createElement("p");
+  p.className = "filter";
+  p.innerHTML = `Showing calls from <strong>${esc(SELLER)}</strong>. <a href="./">Show all sellers</a>`;
+  $("slips").before(p);
+  document.title = `${SELLER} on Ante`;
+}
+const bySeller = (d) => !SELLER || d.ens?.toLowerCase() === SELLER || d.seller?.toLowerCase() === SELLER;
 
 // ---------- data access ----------
 async function readFeed() {
@@ -53,16 +63,17 @@ async function readContract(fn, args) {
 }
 
 const sepolia = new ethers.JsonRpcProvider(CONFIG.sepoliaRpc, ethers.Network.from("sepolia"), { staticNetwork: true });
-const ensCache = new Map();
+const ensCache = new Map(); // name -> { p, at }; refreshed every 60 s
 async function ensProfile(name) {
   if (MOCK) return (await import("./mock.js")).ens(name);
-  if (ensCache.has(name)) return ensCache.get(name);
+  const hit = ensCache.get(name);
+  if (hit && Date.now() - hit.at < 60_000) return hit.p;
   const p = (async () => {
     const r = await sepolia.getResolver(name);
     if (!r) return null;
     return { address: await r.getAddress(), hitrate: (await r.getText("ante.hitrate")) || "" };
   })().catch(() => null);
-  ensCache.set(name, p);
+  ensCache.set(name, { p, at: Date.now() });
   return p;
 }
 
@@ -184,15 +195,15 @@ let seen = new Set();
 async function refresh() {
   try {
     const feed = await readFeed();
-    const calls = feed.filter((m) => m.data?.type === "call" && m.data.market?.toLowerCase() === CONFIG.market.toLowerCase()).map((m) => ({ ...m.data, seq: m.seq, ts: m.ts }));
+    const calls = feed.filter((m) => m.data?.type === "call" && m.data.market?.toLowerCase() === CONFIG.market.toLowerCase() && bySeller(m.data)).map((m) => ({ ...m.data, seq: m.seq, ts: m.ts }));
     const settledById = new Map(feed.filter((m) => m.data?.type === "settled").map((m) => [m.data.callId, m.data]));
-    const complaints = feed.filter((m) => m.data?.type === "undelivered").length;
+    const complaints = feed.filter((m) => m.data?.type === "undelivered" && bySeller(m.data)).length;
     calls.sort((a, b) => Number(b.callId) - Number(a.callId));
 
     const shown = calls.slice(0, 25);
     const chain = await Promise.all(shown.map((c) => callState(c.callId).catch(() => null)));
     const html = shown.map((c, i) => slipHtml(c, settledById.get(c.callId), chain[i])).join("");
-    $("slips").innerHTML = html || `<li class="empty">No calls yet. Start the seller agent and its first call appears here within a few seconds.</li>`;
+    $("slips").innerHTML = html || (SELLER ? `<li class="empty">No calls from ${esc(SELLER)} yet.</li>` : `<li class="empty">No calls yet. Start the seller agent and its first call appears here within a few seconds.</li>`);
     for (const el of $("slips").querySelectorAll(".slip")) {
       if (seen.size && !seen.has(el.dataset.id)) el.classList.add("fresh");
     }
