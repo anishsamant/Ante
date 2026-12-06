@@ -67,10 +67,10 @@ async function consider(msg) {
     return skip("ENS name does not resolve to the seller's address");
   }
 
-  // 2. Discovery: the delivery endpoint comes from the seller's ENS `url` record (controlled by the
-  //    name's owner), not from the feed message, which anyone could post.
-  const endpoint = (profile.texts.url || "").replace(/\/$/, "");
-  if (!endpoint) return skip("ENS name has no url record to fetch calls from");
+  // 2. Discovery: the delivery endpoint comes from the seller's ENS `ante.endpoint` record (controlled
+  //    by the name's owner), not from the feed message, which anyone could post.
+  const endpoint = (profile.texts["ante.endpoint"] || profile.texts.url || "").replace(/\/$/, "");
+  if (!endpoint) return skip("ENS name has no ante.endpoint record to fetch calls from");
 
   // 3. Reputation: the seller's record lives in the contract, where only settlements can change it.
   const s = await cm.stats(msg.seller);

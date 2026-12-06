@@ -9,7 +9,7 @@ const RESOLVER_V2_ABI = [
   "function setText(bytes name, string key, string value)",
   "function multicall(bytes[] data) returns (bytes[])",
 ];
-const DEFAULT_KEYS = ["url", "description", "ante.market", "ante.stats", "ante.hitrate"];
+const DEFAULT_KEYS = ["url", "description", "ante.endpoint", "ante.market", "ante.stats", "ante.hitrate"];
 const MOCK_FILE = path.join(__dirname, "..", ".state", "mock-ens.json");
 
 function sepolia() {
