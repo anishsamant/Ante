@@ -282,6 +282,43 @@ function renderTotals(calls, settledById, complaints) {
 }
 
 let seen = new Set();
+
+// ---------- filter chips ----------
+const FILTERS = [["all", "All"], ["open", "Open"], ["right", "Right"], ["wrong", "Wrong"], ["unrevealed", "Never revealed"], ["undelivered", "Not delivered"]];
+let filter = "all";
+const filterBar = document.createElement("div");
+filterBar.className = "chips";
+filterBar.setAttribute("role", "group");
+filterBar.setAttribute("aria-label", "Show calls");
+pagers[0].before(filterBar);
+filterBar.addEventListener("click", (e) => {
+  const b = e.target.closest("button[data-f]");
+  if (!b || b.dataset.f === filter) return;
+  filter = b.dataset.f;
+  page = 1;
+  renderFilters();
+  renderPage();
+});
+function bucketOf(c) {
+  const s = lastSettled.get(c.callId);
+  if (s?.result === "Won") return "right";
+  if (s?.result === "Lost") return "wrong";
+  if (!s && Date.now() / 1000 < Number(c.expiry) + revealWindow) return "open";
+  return "unrevealed";
+}
+function matches(c, f) {
+  if (f === "all") return true;
+  if (f === "undelivered") {
+    const i = lastFeedInfo.get(c.callId);
+    return !!i && i.bought.length > i.deliveries.length;
+  }
+  return bucketOf(c) === f;
+}
+function renderFilters() {
+  filterBar.innerHTML = FILTERS.map(([f, label]) =>
+    `<button type="button" data-f="${f}" aria-pressed="${f === filter}">${label}<span>${lastCalls.filter((c) => matches(c, f)).length}</span></button>`
+  ).join("");
+}
 const openIds = new Set(); // cards whose details are open
 $("slips").addEventListener("toggle", (e) => {
   const li = e.target.closest?.(".slip");
@@ -290,25 +327,26 @@ $("slips").addEventListener("toggle", (e) => {
 }, true);
 
 async function renderPage(scroll = false) {
-  const pages = Math.max(1, Math.ceil(lastCalls.length / PAGE_SIZE));
+  const list = lastCalls.filter((c) => matches(c, filter));
+  const pages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
   page = Math.min(page, pages);
-  const shown = lastCalls.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const shown = list.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
   const chain = await Promise.all(shown.map((c) => callState(c.callId).catch(() => null)));
   const empty = { bought: [], deliveries: [], buyerKeys: [], complaints: 0 };
   const lines = await Promise.all(shown.map((c) => deliveryLine(c, lastSettled.get(c.callId), lastFeedInfo.get(c.callId) || empty)));
   const html = shown.map((c, i) => slipHtml(c, lastSettled.get(c.callId), chain[i], lines[i])).join("");
-  $("slips").innerHTML = html || (SELLER ? `<li class="empty">No calls from ${esc(SELLER)} yet.</li>` : `<li class="empty">No calls yet. Start the seller agent and its first call appears here within a few seconds.</li>`);
-  if (page === 1) {
+  $("slips").innerHTML = html || (filter !== "all" ? `<li class="empty">No calls match this filter.</li>` : SELLER ? `<li class="empty">No calls from ${esc(SELLER)} yet.</li>` : `<li class="empty">No calls yet. Start the seller agent and its first call appears here within a few seconds.</li>`);
+  if (page === 1 && filter === "all") {
     for (const el of $("slips").querySelectorAll(".slip")) {
       if (seen.size && !seen.has(el.dataset.id)) el.classList.add("fresh");
     }
     seen = new Set(shown.map((c) => c.callId));
   }
-  const from = lastCalls.length ? (page - 1) * PAGE_SIZE + 1 : 0;
-  const to = Math.min(page * PAGE_SIZE, lastCalls.length);
+  const from = list.length ? (page - 1) * PAGE_SIZE + 1 : 0;
+  const to = Math.min(page * PAGE_SIZE, list.length);
   for (const nav of pagers) {
-    nav.hidden = lastCalls.length <= PAGE_SIZE;
-    nav.querySelector(".page-info").textContent = `${from}–${to} of ${lastCalls.length} calls, newest first`;
+    nav.hidden = list.length <= PAGE_SIZE;
+    nav.querySelector(".page-info").textContent = `${from}–${to} of ${list.length} call${list.length === 1 ? "" : "s"}, newest first`;
     nav.querySelector(".prev").disabled = page <= 1;
     nav.querySelector(".next").disabled = page >= pages;
   }
@@ -335,6 +373,7 @@ async function refresh() {
       if (d.type === "deliveryKey") slot(d.callId).buyerKeys.push({ buyer: d.buyer, key: d.key });
     }
     lastFeedInfo = info;
+    renderFilters();
 
     await renderPage();
     renderTotals(calls, settledById, complaints);
