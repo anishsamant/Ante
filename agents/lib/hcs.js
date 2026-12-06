@@ -34,7 +34,7 @@ async function readSince(topicId, afterSeq = 0) {
     rows = fs.existsSync(MOCK_FILE) ? fs.readFileSync(MOCK_FILE, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
     rows = rows.filter((r) => r.sequence_number > afterSeq).map((r) => ({ ...r, message: Buffer.from(r.message).toString("base64") }));
   } else {
-    const res = await fetch(`${MIRROR}/api/v1/topics/${topicId}/messages?sequencenumber=gt:${afterSeq}&limit=100&order=asc`);
+    const res = await fetch(`${MIRROR}/api/v1/topics/${topicId}/messages?${afterSeq > 0 ? `sequencenumber=gt:${afterSeq}&` : ""}limit=100&order=asc`);
     if (!res.ok) throw new Error(`mirror node ${res.status}`);
     rows = (await res.json()).messages || [];
   }
