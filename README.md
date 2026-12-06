@@ -62,6 +62,18 @@ sequenceDiagram
 | Delivering a different call than the one sealed | The buyer checks every delivery against the seal; after settlement the delivery keys are public, so anyone can check it too. |
 | Hiding what was delivered | If the seller withholds a delivery key, the buyer publishes it. |
 
+## How the agents decide
+
+**Seller agent.** Every 3 minutes it reads the latest Pyth ETH/USD prices and asks an LLM (Claude or OpenAI, through `LLM_API_KEY`) for a direction and a threshold between 0.25% and 1% over the next 5 minutes, with a short reason. If the model is unavailable it falls back to a 60-second momentum rule. The reason stays sealed with the call and is published in the `settled` message, so every decision has a public audit trail on HCS and is shown on the dashboard.
+
+**Buyer agent.** For every call announced on the feed it decides, in order:
+1. *Identity:* the seller's ENS name must resolve to the address that sealed the call, or it skips.
+2. *Track record:* it reads wins, losses and unrevealed calls from the contract. New sellers get a trial of 3 calls; after that the hit rate must be at least `BUYER_MIN_HITRATE_BPS`.
+3. *Guardrails:* a maximum price per call and a maximum amount held in escrow at once.
+4. *Follow-through:* it checks the delivery against the seal, files a public complaint if none arrives, publishes a delivery key the seller withheld, and claims refunds on wrong or unrevealed calls.
+
+Its reason for each purchase is published in its `bought` message. Every action either agent takes on Hedera is a contract transaction (`commitCall`, `buy` into escrow, `settle`, `claimRefund`, `withdraw`) or an HCS message, all viewable on HashScan.
+
 ## Sponsor technology
 
 **Hedera**

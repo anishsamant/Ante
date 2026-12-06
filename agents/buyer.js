@@ -92,7 +92,7 @@ async function consider(msg) {
   save();
   log(`  paid into escrow (tx ${tx.hash})`);
   // Tell the seller where to deliver: our public key, which anyone can check belongs to our address.
-  const seq = await hcs.publish(hcsClient, TOPIC, { type: "bought", market: dep.market.address, callId: id, seller: msg.seller, buyer: buyer.address, publicKey: buyer.signingKey.compressedPublicKey, tx: tx.hash });
+  const seq = await hcs.publish(hcsClient, TOPIC, { type: "bought", market: dep.market.address, callId: id, seller: msg.seller, buyer: buyer.address, publicKey: buyer.signingKey.compressedPublicKey, reason: why, tx: tx.hash });
   log(`  announced the purchase on HCS (seq ${seq}); waiting for the encrypted delivery`);
 }
 

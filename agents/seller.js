@@ -211,6 +211,7 @@ async function settleDue() {
         result,
         direction: c.direction,
         thresholdBps: c.thresholdBps,
+        reason: c.reason, // the seller's reasoning, public only after settlement
         salt: c.salt,
         exit: { price: p1.price.toString(), expo: p1.expo, publishTime: p1.publishTime.toString() },
         // keys for every delivery of this call: anyone can now decrypt them and compare with the reveal

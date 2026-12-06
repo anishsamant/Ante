@@ -209,6 +209,7 @@ function slipHtml(call, settled, chain, deliveryHtml = "") {
       <span class="verdict">${verdict}</span>
     </div>
     ${claim}
+    ${settled?.reason ? `<p class="reason">Seller's reasoning, unsealed at settlement: ${esc(settled.reason)}</p>` : ""}
     <dl class="facts">
       <div><dt>Asset</dt><dd>${esc(call.feed)}</dd></div>
       <div><dt>Price to see it</dt><dd>${hbar(call.priceTinybar)}</dd></div>
