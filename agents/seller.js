@@ -69,20 +69,25 @@ async function llmDecision() {
       const r = await fetch("https://api.anthropic.com/v1/messages", {
         method: "POST",
         headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-        body: JSON.stringify({ model: process.env.LLM_MODEL || "claude-haiku-5-5", max_tokens: 200, messages: [{ role: "user", content: prompt }] }),
+        body: JSON.stringify({ model: process.env.LLM_MODEL || "claude-haiku-5-5", max_tokens: 1024, messages: [{ role: "user", content: prompt }] }),
       });
-      text = (await r.json()).content?.[0]?.text;
+      const body = await r.json();
+      if (!r.ok) throw new Error(`Anthropic API ${r.status}: ${body.error?.message || "error"}`);
+      text = body.content?.find((b) => b.type === "text")?.text;
+      if (!text) throw new Error(`no text in reply (stop: ${body.stop_reason}, blocks: ${(body.content || []).map((b) => b.type).join(",")})`);
     } else {
       const r = await fetch("https://api.openai.com/v1/chat/completions", {
         method: "POST",
         headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
         body: JSON.stringify({ model: process.env.LLM_MODEL || "gpt-4o-mini", messages: [{ role: "user", content: prompt }] }),
       });
-      text = (await r.json()).choices?.[0]?.message?.content;
+      const body = await r.json();
+      if (!r.ok) throw new Error(`OpenAI API ${r.status}: ${body.error?.message || "error"}`);
+      text = body.choices?.[0]?.message?.content;
     }
     const j = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
     const bps = Math.min(100, Math.max(25, Math.round(Number(j.thresholdBps) || 25)));
-    return { direction: j.direction === "down" ? -1 : 1, thresholdBps: bps, reason: `LLM: ${String(j.reason || "").slice(0, 80)}` };
+    return { direction: j.direction === "down" ? -1 : 1, thresholdBps: bps, reason: `LLM: ${String(j.reason || "").slice(0, 160)}` };
   } catch (e) {
     log(`LLM unavailable (${e.message}); using momentum rule`);
     return null;
