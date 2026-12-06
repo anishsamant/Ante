@@ -8,7 +8,25 @@
   --right: #8a5f0e;
   --refund: #1f6b58;
   --focus: #2457c5;
+  --fresh: #fff3cf;
+  --link: #1f56c7;
   --font: "Archivo", system-ui, sans-serif;
+  color-scheme: light;
+}
+
+[data-theme="dark"] {
+  --paper: #121a23;
+  --sheet: #1a2430;
+  --ink: #e4e9ef;
+  --muted: #95a5b6;
+  --rule: #2d3b4a;
+  --seal: #e58597;
+  --right: #e3b25a;
+  --refund: #5cc6a7;
+  --focus: #8fb3ff;
+  --fresh: #2e2b1d;
+  --link: #8db4ff;
+  color-scheme: dark;
 }
 
 * { box-sizing: border-box; }
@@ -23,7 +41,10 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-a { color: inherit; text-underline-offset: 3px; }
+a { color: var(--link); text-underline-offset: 3px; }
+a:hover { text-decoration-thickness: 2px; }
+/* links that open another site (HashScan, ENS, GitHub) carry an arrow */
+a[target="_blank"]::after { content: "\2197"; display: inline-block; margin-left: 0.2em; font-size: 0.85em; text-decoration: none; }
 a:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 2px; }
 
 h2 {
@@ -37,7 +58,7 @@ h2 {
 .masthead {
   max-width: 1160px;
   margin: 0 auto;
-  padding: 3rem 1.5rem 2rem;
+  padding: 2.25rem 1.5rem 1.5rem;
   display: grid;
   grid-template-columns: auto 1fr;
   column-gap: 2.5rem;
@@ -46,12 +67,12 @@ h2 {
 
 .wordmark {
   margin: 0;
-  font-size: clamp(4rem, 11vw, 8.5rem);
+  font-size: clamp(3.5rem, 9vw, 7rem);
   line-height: 0.82;
   font-weight: 900;
   font-stretch: 125%;
   letter-spacing: -0.02em;
-  grid-row: span 2;
+  grid-row: span 3;
 }
 
 .lede {
@@ -60,6 +81,8 @@ h2 {
   font-size: 1.125rem;
   line-height: 1.5;
 }
+
+.stack { margin: 0.5rem 0 0; max-width: 62ch; color: var(--muted); font-size: 0.9375rem; }
 
 .sources {
   display: flex;
@@ -92,14 +115,14 @@ h2 {
 .side > section + section { margin-top: 2.25rem; }
 
 /* ---------- call slips ---------- */
-.slips { list-style: none; margin: 0.5rem 0 0; padding: 0; display: grid; gap: 0.75rem; }
+.slips { list-style: none; margin: 0.5rem 0 0; padding: 0; display: grid; gap: 0.5rem; }
 
 .slip {
   background: var(--sheet);
   border: 1px solid var(--rule);
   border-left: 6px solid var(--seal);
   border-radius: 4px;
-  padding: 1rem 1.25rem 0.875rem;
+  padding: 0.75rem 1rem 0.625rem;
 }
 .slip[data-state="right"] { border-left-color: var(--right); }
 .slip[data-state="wrong"], .slip[data-state="unrevealed"] { border-left-color: var(--refund); }
@@ -116,7 +139,7 @@ h2 {
 .slip[data-state="right"] .verdict { color: var(--right); }
 .slip[data-state="wrong"] .verdict, .slip[data-state="unrevealed"] .verdict { color: var(--refund); }
 
-.claim { margin: 0.5rem 0 0.75rem; font-size: 1.0625rem; }
+.claim { margin: 0.25rem 0 0.5rem; font-size: 1rem; }
 .claim.sealed { color: var(--muted); }
 .seal-hash { font-size: 0.8125rem; color: var(--muted); word-break: break-all; }
 
@@ -131,10 +154,11 @@ h2 {
 .facts dd { margin: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* the price track: entry, target and exit on one scale */
-.track { margin: 0.875rem 0 0.25rem; }
-.track svg { display: block; width: 100%; height: 32px; overflow: visible; }
+.track { margin: 0.5rem 0 0; }
+.track svg { display: block; width: 100%; height: 26px; overflow: visible; }
 .track .axis { stroke: var(--rule); stroke-width: 2; }
 .track .zone { fill: var(--right); opacity: 0.14; }
+[data-theme="dark"] .track .zone { opacity: 0.26; }
 .track .target { stroke: var(--right); stroke-width: 2; }
 .track .entry { fill: var(--sheet); stroke: var(--ink); stroke-width: 2; }
 .track .exit { fill: var(--ink); }
@@ -148,7 +172,7 @@ h2 {
 .slip[data-state="right"] .legend .k-exit::before { background: var(--right); }
 .slip[data-state="wrong"] .legend .k-exit::before { background: var(--refund); }
 
-.links { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; margin-top: 0.75rem; font-size: 0.8125rem; color: var(--muted); }
+.links { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; margin-top: 0.5rem; font-size: 0.8125rem; color: var(--muted); }
 
 /* ---------- ledger ---------- */
 .ledger { width: 100%; border-collapse: collapse; font-size: 0.9375rem; }
@@ -168,6 +192,19 @@ h2 {
 
 .empty { color: var(--muted); padding: 1.5rem 0; }
 
+/* ---------- controls ---------- */
+button { font: inherit; color: inherit; }
+button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.linkish { background: none; border: 0; padding: 0; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; color: var(--muted); }
+.pager { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-top: 1rem; color: var(--muted); font-size: 0.9375rem; }
+.pager button { background: var(--sheet); border: 1px solid var(--rule); border-radius: 4px; padding: 0.5rem 0.875rem; cursor: pointer; color: var(--ink); }
+.pager button:disabled { opacity: 0.4; cursor: default; }
+
+/* sidebar stays in view while the calls scroll */
+@media (min-width: 861px) {
+  .side { position: sticky; top: 1.25rem; align-self: start; max-height: calc(100vh - 2.5rem); overflow-y: auto; }
+}
+
 /* ---------- small screens ---------- */
 @media (max-width: 860px) {
   .masthead { grid-template-columns: 1fr; row-gap: 1rem; padding-top: 2rem; }
@@ -178,5 +215,5 @@ h2 {
 
 @media (prefers-reduced-motion: no-preference) {
   .slip.fresh { animation: arrive 700ms ease-out; }
-  @keyframes arrive { from { background: #fff7e0; } to { background: var(--sheet); } }
+  @keyframes arrive { from { background: var(--fresh); } to { background: var(--sheet); } }
 }

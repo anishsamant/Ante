@@ -30,6 +30,27 @@ if (SELLER) {
   $("slips").before(p);
   document.title = `${SELLER} on Ante`;
 }
+// ---------- theme: dark by default, remembered per browser ----------
+const THEME_KEY = "ante-theme";
+function savedTheme() {
+  try { return localStorage.getItem(THEME_KEY); } catch { return null; }
+}
+function applyTheme(t) {
+  document.documentElement.dataset.theme = t;
+  $("theme-toggle").textContent = t === "dark" ? "Switch to light theme" : "Switch to dark theme";
+  try { localStorage.setItem(THEME_KEY, t); } catch { /* storage unavailable */ }
+}
+applyTheme(savedTheme() || "dark");
+$("theme-toggle").addEventListener("click", () => applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"));
+
+// ---------- pagination ----------
+const PAGE_SIZE = 10;
+let page = 1;
+let lastCalls = [];
+let lastSettled = new Map();
+$("newer").addEventListener("click", () => { page = Math.max(1, page - 1); renderPage(true); });
+$("older").addEventListener("click", () => { page += 1; renderPage(true); });
+
 const bySeller = (d) => !SELLER || d.ens?.toLowerCase() === SELLER || d.seller?.toLowerCase() === SELLER;
 
 // ---------- data access ----------
@@ -37,7 +58,7 @@ async function readFeed() {
   if (MOCK) return (await import("./mock.js")).feed();
   const out = [];
   let url = `${CONFIG.mirror}/api/v1/topics/${CONFIG.topic}/messages?limit=100&order=desc`;
-  for (let page = 0; page < 3 && url; page++) {
+  for (let page = 0; page < 50 && url; page++) {
     const res = await fetch(url);
     if (!res.ok) throw new Error(`mirror node answered ${res.status}`);
     const body = await res.json();
@@ -126,7 +147,7 @@ function slipHtml(call, settled, chain) {
     track = `<div class="track">${trackSvg(call.entry.price, target, exit, expo, dir)}
       <p class="legend"><span class="k-entry">Entry ${usd(call.entry.price, expo)}</span><span class="k-target">Needed ${usd(target, expo)}</span>${exit != null ? `<span class="k-exit">At expiry ${usd(exit, expo)}</span>` : ""}</p></div>`;
   } else {
-    claim = `<p class="claim sealed">The prediction is sealed. Only buyers see it until expiry.<br><span class="seal-hash">Seal ${esc(call.commitHash)}</span></p>`;
+    claim = `<p class="claim sealed">The prediction is sealed. Only buyers see it until expiry. <span class="seal-hash" title="${esc(call.commitHash)}">Seal ${esc(call.commitHash.slice(0, 10))}…${esc(call.commitHash.slice(-6))}</span></p>`;
   }
 
   return `<li class="slip" data-state="${state}" data-id="${esc(id)}">
@@ -192,6 +213,27 @@ function renderTotals(calls, settledById, complaints) {
 }
 
 let seen = new Set();
+
+async function renderPage(scroll = false) {
+  const pages = Math.max(1, Math.ceil(lastCalls.length / PAGE_SIZE));
+  page = Math.min(page, pages);
+  const shown = lastCalls.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+  const chain = await Promise.all(shown.map((c) => callState(c.callId).catch(() => null)));
+  const html = shown.map((c, i) => slipHtml(c, lastSettled.get(c.callId), chain[i])).join("");
+  $("slips").innerHTML = html || (SELLER ? `<li class="empty">No calls from ${esc(SELLER)} yet.</li>` : `<li class="empty">No calls yet. Start the seller agent and its first call appears here within a few seconds.</li>`);
+  if (page === 1) {
+    for (const el of $("slips").querySelectorAll(".slip")) {
+      if (seen.size && !seen.has(el.dataset.id)) el.classList.add("fresh");
+    }
+    seen = new Set(shown.map((c) => c.callId));
+  }
+  $("pager").hidden = lastCalls.length <= PAGE_SIZE;
+  $("page-info").textContent = `Page ${page} of ${pages}, ${lastCalls.length} calls`;
+  $("newer").disabled = page <= 1;
+  $("older").disabled = page >= pages;
+  if (scroll) $("calls-title").scrollIntoView({ block: "start" });
+}
+
 async function refresh() {
   try {
     const feed = await readFeed();
@@ -199,16 +241,10 @@ async function refresh() {
     const settledById = new Map(feed.filter((m) => m.data?.type === "settled").map((m) => [m.data.callId, m.data]));
     const complaints = feed.filter((m) => m.data?.type === "undelivered" && bySeller(m.data)).length;
     calls.sort((a, b) => Number(b.callId) - Number(a.callId));
+    lastCalls = calls;
+    lastSettled = settledById;
 
-    const shown = calls.slice(0, 25);
-    const chain = await Promise.all(shown.map((c) => callState(c.callId).catch(() => null)));
-    const html = shown.map((c, i) => slipHtml(c, settledById.get(c.callId), chain[i])).join("");
-    $("slips").innerHTML = html || (SELLER ? `<li class="empty">No calls from ${esc(SELLER)} yet.</li>` : `<li class="empty">No calls yet. Start the seller agent and its first call appears here within a few seconds.</li>`);
-    for (const el of $("slips").querySelectorAll(".slip")) {
-      if (seen.size && !seen.has(el.dataset.id)) el.classList.add("fresh");
-    }
-    seen = new Set(shown.map((c) => c.callId));
-
+    await renderPage();
     renderTotals(calls, settledById, complaints);
     await renderSellers(calls);
     $("status").textContent = `Updated ${new Date().toLocaleTimeString()}. Refreshes every ${CONFIG.refreshMs / 1000} s.`;
