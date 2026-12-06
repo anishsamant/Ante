@@ -135,9 +135,10 @@ async function deliveryLine(call, settled, info) {
   const delivered = info.deliveries.length;
   const first = info.deliveries[0];
   const link = first ? ` <a href="${CONFIG.hashscan}/transaction/${esc(first.ts)}/message" target="_blank" rel="noopener">Delivery (feed message ${esc(first.seq)})</a>` : "";
-  let text = `Delivered on the feed, encrypted, to ${delivered} of ${buyers} buyer${buyers === 1 ? "" : "s"}.`;
+  const who = buyers === 1 ? "the buyer" : `${delivered} of ${buyers} buyers`;
+  let text = delivered ? `Delivered to ${who}, encrypted.` : `Not delivered to ${who}.`;
   let cls = delivered === buyers ? "ok" : "warn";
-  if (info.complaints) text += ` ${info.complaints} delivery complaint${info.complaints === 1 ? "" : "s"} filed.`;
+  let title = "Sent on the public feed, encrypted so only the buyer can read it until settlement.";
   if (settled && delivered) {
     // keys come from the seller's result message, or from a buyer if the seller withheld one
     const keys = [...(settled.deliveryKeys || []), ...info.buyerKeys];
@@ -149,13 +150,14 @@ async function deliveryLine(call, settled, info) {
     );
     const good = checks.filter((c) => c === true).length;
     const bad = checks.filter((c) => c === false).length;
-    const missing = checks.filter((c) => c === null).length;
-    if (good === delivered) text += " Decrypted with the published keys: every delivery matches the revealed call.";
-    if (bad) { text += ` ${bad} deliver${bad === 1 ? "y does" : "ies do"} not match the revealed call.`; cls = "warn"; }
-    if (missing) text += ` ${missing} key${missing === 1 ? " is" : "s are"} not published yet.`;
-    if (info.buyerKeys.length) text += " The seller withheld a key; the buyer published it.";
+    if (bad) { text = `Delivery does not match the revealed call.`; cls = "warn"; }
+    else if (good === buyers) text = "Delivery verified: it matches the revealed call.";
+    else if (good) text += " Verified against the revealed call.";
+    if (good) title = "Decrypted in your browser with the key published at settlement, and compared with the revealed call.";
+    if (info.buyerKeys.length) text += " The buyer published the key the seller withheld.";
   }
-  return `<p class="delivery ${cls}">${text}${link}</p>`;
+  if (info.complaints) text += ` ${info.complaints} complaint${info.complaints === 1 ? "" : "s"} filed.`;
+  return `<p class="delivery ${cls}" title="${title}">${text}${link}</p>`;
 }
 
 function trackSvg(entry, target, exit, expo, direction) {
