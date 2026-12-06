@@ -48,6 +48,7 @@ const PAGE_SIZE = 10;
 let page = 1;
 let lastCalls = [];
 let lastSettled = new Map();
+let lastFeedInfo = new Map(); // callId -> { bought: [], deliveries: [], complaints: n }
 const pagers = [...document.querySelectorAll(".pager")];
 for (const nav of pagers) {
   nav.querySelector(".prev").addEventListener("click", () => { page = Math.max(1, page - 1); renderPage(true); });
@@ -111,6 +112,52 @@ async function callState(id) {
   return c;
 }
 
+// ---------- delivery checks: decrypt each delivery with the key the seller published at settlement ----------
+const verifyCache = new Map(); // "callId:buyer" -> true/false
+const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+async function deliveryMatches(delivery, keyHex, settled) {
+  const id = `${delivery.callId}:${delivery.buyer.toLowerCase()}`;
+  if (verifyCache.has(id)) return verifyCache.get(id);
+  let ok = false;
+  try {
+    const key = await crypto.subtle.importKey("raw", ethers.getBytes(keyHex), "AES-GCM", false, ["decrypt"]);
+    const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: b64(delivery.iv) }, key, b64(delivery.ct));
+    const p = JSON.parse(new TextDecoder().decode(plain));
+    ok = p.direction === settled.direction && p.thresholdBps === settled.thresholdBps && p.salt === settled.salt;
+  } catch { ok = false; }
+  verifyCache.set(id, ok);
+  return ok;
+}
+
+async function deliveryLine(call, settled, info) {
+  const buyers = info.bought.length;
+  if (!buyers) return ""; // calls from before on-chain-feed delivery, or no buyers
+  const delivered = info.deliveries.length;
+  const first = info.deliveries[0];
+  const link = first ? ` <a href="${CONFIG.hashscan}/transaction/${esc(first.ts)}/message" target="_blank" rel="noopener">Delivery (feed message ${esc(first.seq)})</a>` : "";
+  let text = `Delivered on the feed, encrypted, to ${delivered} of ${buyers} buyer${buyers === 1 ? "" : "s"}.`;
+  let cls = delivered === buyers ? "ok" : "warn";
+  if (info.complaints) text += ` ${info.complaints} delivery complaint${info.complaints === 1 ? "" : "s"} filed.`;
+  if (settled && delivered) {
+    // keys come from the seller's result message, or from a buyer if the seller withheld one
+    const keys = [...(settled.deliveryKeys || []), ...info.buyerKeys];
+    const checks = await Promise.all(
+      info.deliveries.map((d) => {
+        const k = keys.find((x) => x.buyer.toLowerCase() === d.buyer.toLowerCase());
+        return k ? deliveryMatches(d, k.key, settled) : null;
+      })
+    );
+    const good = checks.filter((c) => c === true).length;
+    const bad = checks.filter((c) => c === false).length;
+    const missing = checks.filter((c) => c === null).length;
+    if (good === delivered) text += " Decrypted with the published keys: every delivery matches the revealed call.";
+    if (bad) { text += ` ${bad} deliver${bad === 1 ? "y does" : "ies do"} not match the revealed call.`; cls = "warn"; }
+    if (missing) text += ` ${missing} key${missing === 1 ? " is" : "s are"} not published yet.`;
+    if (info.buyerKeys.length) text += " The seller withheld a key; the buyer published it.";
+  }
+  return `<p class="delivery ${cls}">${text}${link}</p>`;
+}
+
 function trackSvg(entry, target, exit, expo, direction) {
   const vals = [entry, target, exit ?? entry].map(Number);
   let lo = Math.min(...vals), hi = Math.max(...vals);
@@ -127,7 +174,7 @@ function trackSvg(entry, target, exit, expo, direction) {
   </svg>`;
 }
 
-function slipHtml(call, settled, chain) {
+function slipHtml(call, settled, chain, deliveryHtml = "") {
   const id = call.callId;
   const expo = call.entry.expo;
   const status = chain ? STATUS[Number(chain.status)] : settled ? settled.result : "Open";
@@ -167,6 +214,7 @@ function slipHtml(call, settled, chain) {
       <div><dt>Buyers</dt><dd>${buyers ?? "…"}</dd></div>
     </dl>
     ${track}
+    ${deliveryHtml}
     <div class="links">
       <a href="${CONFIG.hashscan}/transaction/${esc(call.tx)}" target="_blank" rel="noopener">Sealed on Hedera</a>
       <a href="${CONFIG.hashscan}/transaction/${esc(call.ts)}/message" target="_blank" rel="noopener">Announcement (feed message ${esc(call.seq)})</a>
@@ -223,7 +271,9 @@ async function renderPage(scroll = false) {
   page = Math.min(page, pages);
   const shown = lastCalls.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
   const chain = await Promise.all(shown.map((c) => callState(c.callId).catch(() => null)));
-  const html = shown.map((c, i) => slipHtml(c, lastSettled.get(c.callId), chain[i])).join("");
+  const empty = { bought: [], deliveries: [], buyerKeys: [], complaints: 0 };
+  const lines = await Promise.all(shown.map((c) => deliveryLine(c, lastSettled.get(c.callId), lastFeedInfo.get(c.callId) || empty)));
+  const html = shown.map((c, i) => slipHtml(c, lastSettled.get(c.callId), chain[i], lines[i])).join("");
   $("slips").innerHTML = html || (SELLER ? `<li class="empty">No calls from ${esc(SELLER)} yet.</li>` : `<li class="empty">No calls yet. Start the seller agent and its first call appears here within a few seconds.</li>`);
   if (page === 1) {
     for (const el of $("slips").querySelectorAll(".slip")) {
@@ -251,6 +301,17 @@ async function refresh() {
     calls.sort((a, b) => Number(b.callId) - Number(a.callId));
     lastCalls = calls;
     lastSettled = settledById;
+    const info = new Map();
+    const slot = (id) => info.get(id) || (info.set(id, { bought: [], deliveries: [], buyerKeys: [], complaints: 0 }), info.get(id));
+    for (const m of feed) {
+      const d = m.data;
+      if (d?.market?.toLowerCase() !== CONFIG.market.toLowerCase()) continue;
+      if (d.type === "bought") slot(d.callId).bought.push({ ...d, seq: m.seq, ts: m.ts });
+      if (d.type === "delivery") slot(d.callId).deliveries.push({ ...d, seq: m.seq, ts: m.ts });
+      if (d.type === "undelivered") slot(d.callId).complaints += 1;
+      if (d.type === "deliveryKey") slot(d.callId).buyerKeys.push({ buyer: d.buyer, key: d.key });
+    }
+    lastFeedInfo = info;
 
     await renderPage();
     renderTotals(calls, settledById, complaints);

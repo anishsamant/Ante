@@ -26,12 +26,15 @@ sequenceDiagram
     S->>M: commitCall(hash of call, signed entry price)
     S->>F: announce call (no prediction, just the seal)
     B->>F: read new calls
-    B->>E: does ante-seller.eth resolve to this seller? where is its endpoint?
+    B->>E: does ante-seller.eth resolve to this seller?
     B->>M: read seller's on-chain record, then buy() into escrow
-    B->>S: request the call (signed: "I paid")
-    S-->>B: direction, threshold, salt (buyer checks it against the seal)
+    B->>F: "bought" + buyer's public key
+    S->>M: check that this buyer paid
+    S->>F: "delivery": the call, encrypted to the buyer
+    B->>F: read and decrypt the delivery, check it against the seal
     Note over S,M: expiry
     S->>M: settle(reveal, signed price at expiry)
+    S->>F: result + the key of every delivery
     M-->>S: right: escrow to seller minus 3% fee
     M-->>B: wrong or never revealed: full refund
     S->>E: mirror the new record to ENS text records
@@ -39,9 +42,9 @@ sequenceDiagram
 
 1. **Seal.** The seller agent picks a call such as "ETH up at least 0.25% in 5 minutes" and commits only `keccak256(seller, feed, direction, threshold, salt)`. The contract records the ETH price at that moment.
 2. **Announce.** The seller posts the call's public details (price, expiry, seal, ENS name) to a Hedera Consensus Service topic. Hedera timestamps and orders every message.
-3. **Choose.** The buyer agent reads the feed, checks that the seller's ENS name resolves to the address that sealed the call, takes the delivery endpoint from the name's `ante.endpoint` record, and reads the seller's record from the contract. It buys only within its budget and trust rules.
-4. **Deliver.** After paying, the buyer signs a request; the seller checks on-chain that this address paid and returns the call. The buyer recomputes the hash, so a seller can't swap in a different prediction.
-5. **Settle.** After expiry the call is revealed and judged against the ETH price published in the 60 seconds after expiry. Right: the seller can withdraw the escrow minus a 3% fee. Wrong: every buyer claims a full refund. Not revealed within 15 minutes: buyers are refunded and it counts as a miss.
+3. **Choose.** The buyer agent reads the feed, checks that the seller's ENS name resolves to the address that sealed the call, and reads the seller's record from the contract. It buys only within its budget and trust rules.
+4. **Deliver on the feed.** After paying, the buyer posts a `bought` message with its public key (from the same wallet key, so anyone can check it belongs to the buyer's address). The seller checks on-chain that the buyer paid, encrypts the call to that key (ECDH on secp256k1 + AES-256-GCM, a fresh key per delivery) and posts it to the feed as a `delivery` message. The buyer decrypts it and recomputes the hash, so a seller can't swap in a different prediction. Delivery gets a consensus timestamp, and a `bought` message with no `delivery` after it is public proof of non-delivery; the buyer also files an `undelivered` complaint.
+5. **Settle.** After expiry the call is revealed and judged against the ETH price published in the 60 seconds after expiry. Right: the seller can withdraw the escrow minus a 3% fee. Wrong: every buyer claims a full refund. Not revealed within 15 minutes: buyers are refunded and it counts as a miss. The seller's result message publishes the key of every delivery, so anyone (the dashboard does it in the browser) can decrypt what was delivered and check it matches the revealed call. If the seller withholds a key, the buyer publishes it: ECDH gives the buyer the same key.
 6. **Record.** Wins, losses and unrevealed calls are counted by the contract, which only settlement can change. The seller mirrors them to its ENS text records (`ante.hitrate`, `ante.stats`) so anyone can see its track record by name.
 
 ### Rules that keep it honest
@@ -54,19 +57,20 @@ sequenceDiagram
 | Sealing both UP and DOWN and revealing the winner | The other call counts as a loss, so the hit rate stays at 50% at best. |
 | Padding the hit rate with tiny calls | Calls below 0.25% settle as losses even if the move happened. |
 | Forged prices | Prices must carry the relay's signature, bound to the relay contract and chain id. |
-| Fake feed messages | Buyers trust the ENS name and the contract, not the feed: the name must resolve to the sealing address, and the endpoint comes from ENS. |
-| Taking payment and not delivering | The buyer posts a public, timestamped `undelivered` complaint to the feed (see limitations). |
+| Fake feed messages | Buyers trust the ENS name and the contract, not the feed: the name must resolve to the address that sealed the call, and every delivery is checked against that seal. |
+| Taking payment and not delivering | Delivery happens on the public feed, so a `bought` message with no `delivery` is visible to everyone, and the buyer files an `undelivered` complaint. |
+| Delivering a different call than the one sealed | The buyer checks every delivery against the seal; after settlement the delivery keys are public, so anyone can check it too. |
+| Hiding what was delivered | If the seller withholds a delivery key, the buyer publishes it. |
 
 ## Sponsor technology
 
 **Hedera**
 - *Smart Contract Service:* `CallMarket` (escrow, commit-reveal, settlement, refunds, seller records) and `AntePriceRelay`, deployed with Hardhat through the Hashio JSON-RPC relay. HBAR amounts are handled in tinybars on-chain and converted to weibars for JSON-RPC.
-- *Consensus Service:* topic `0.0.11757771` is the public call feed: announcements, settlements with the signed prices used, and delivery complaints, all with consensus timestamps. Agents write with `@hashgraph/sdk` and read through the mirror node.
+- *Consensus Service:* topic `0.0.11757771` is the public call feed: announcements, purchases, encrypted deliveries, settlements with the signed prices used and the delivery keys, and complaints, all with consensus timestamps. Agents write with `@hashgraph/sdk` and read through the mirror node.
 - *Mirror node:* the dashboard reads the feed and calls the contract's view functions through the mirror node, with no backend.
 
 **ENS (v2 on Sepolia)**
 - *Identity:* buyers buy only if `ante-seller.eth` resolves to the address that sealed the call.
-- *Discovery:* buyer agents fetch calls from the endpoint in the seller's `ante.endpoint` record, controlled by the name's owner, never from the feed message, which anyone could post.
 - *Public profile:* the name's `url` record opens that seller's own page on the dashboard (`/?seller=ante-seller.eth`), so anyone who finds the agent by name sees every call it has made.
 - *Live reputation:* `ens-sync.js` writes the contract's record to `ante.hitrate` and `ante.stats` whenever it changes, using the name's own ENS v2 Permissioned Resolver (`setText` with the DNS-encoded name).
 
@@ -90,11 +94,11 @@ contracts/   Hardhat project
   scripts/deploy.js              deploys both contracts, writes shared/deployment.*.json
   scripts/first-call.js          one call end to end on a live network
 agents/      Node.js agents
-  seller.js       decides, seals, announces, delivers to payers, settles, withdraws
-  buyer.js        reads the feed, checks ENS and the record, buys, verifies, claims refunds
+  seller.js       decides, seals, announces, delivers to payers on the feed, settles, withdraws
+  buyer.js        reads the feed, checks ENS and the record, buys, decrypts and verifies, claims refunds
   ens-sync.js     mirrors the on-chain record to ENS text records
   create-topic.js creates the HCS call feed
-  lib/            Pyth + relay signing, HCS, ENS, config
+  lib/            Pyth + relay signing, HCS, ENS, encrypted delivery, config
 dashboard/   static site (no build step) deployed on Vercel
 shared/      deployed addresses and ABIs
 .env.example every setting the scripts read
@@ -168,12 +172,19 @@ Copy the printed topic ID into `.env` as `HCS_TOPIC_ID`. Run this once; each run
 Use three terminals (or tmux windows), all in `agents/`:
 
 ```bash
-node seller.js                           # 1: seals a call every 3 min, serves calls to payers, settles
-node ens-sync.js                         # 2: writes the seller's record and endpoint to its ENS name
+node seller.js                           # 1: seals a call every 3 min, delivers it to payers on the feed, settles
+node ens-sync.js                         # 2: writes the seller's record to its ENS name
 BUYER_MIN_HITRATE_BPS=0 node buyer.js    # 3: buys, verifies and claims refunds
 ```
 
-Start the seller first, because the buyer fetches calls from it. `BUYER_MIN_HITRATE_BPS=0` lets the buyer try a seller whose record is still weak; without it the buyer skips sellers right less than 30% of the time once they have 3 results. Private state (the seller's salts, the buyer's purchases) is kept in `agents/.state/`, which is git-ignored, so stopping and restarting picks up where it left off. Sealed calls must be revealed within 15 minutes of expiry, so restart the seller promptly.
+Start the seller first so the buyer sees its calls as they are announced. `BUYER_MIN_HITRATE_BPS=0` lets the buyer try a seller whose record is still weak; without it the buyer skips sellers right less than 30% of the time once they have 3 results. Private state (the seller's salts, the buyer's purchases) is kept in `agents/.state/`, which is git-ignored, so stopping and restarting picks up where it left off. Sealed calls must be revealed within 15 minutes of expiry, so restart the seller promptly.
+
+To show how buyers catch a misbehaving seller, start it with one of these switches:
+
+```bash
+SELLER_DEMO_SKIP_DELIVERY=1 node seller.js   # takes payment, never delivers: the buyer files an `undelivered` complaint
+SELLER_DEMO_WITHHOLD_KEYS=1 node seller.js   # hides delivery keys at settlement: the buyer publishes its own
+```
 
 Tuning, all optional in `.env`:
 
@@ -186,6 +197,7 @@ Tuning, all optional in `.env`:
 | `BUYER_MIN_HITRATE_BPS` | 3000 | Minimum seller hit rate, in basis points |
 | `BUYER_MAX_PRICE_TINYBAR` | 200000000 | Most the buyer pays for one call |
 | `BUYER_BUDGET_TINYBAR` | 2000000000 | Most the buyer keeps in escrow at once |
+| `BUYER_DELIVERY_GRACE_SEC` | 120 | Seconds after the buy deadline before the buyer files a non-delivery complaint |
 | `ENS_SYNC_MS` | 30000 | How often the ENS sync checks for changes |
 
 ### 8. Run the dashboard
@@ -202,9 +214,10 @@ To publish it, import the repo at [vercel.com/new](https://vercel.com/new), set 
 ## Limitations
 
 - **The price relay is trusted.** It can't forge Pyth's signature, but it could sign a wrong number. Every signed price is public in the feed so a bad one is provable after the fact; the planned fix is Supra's pull oracle, which verifies proofs on-chain on Hedera.
-- **Delivery is off-chain.** The contract can't tell whether a buyer received the call, so a seller could take payment for a right call without delivering. Today the buyer files a public complaint on HCS; the planned fix is delivering the call on HCS encrypted to the buyer (ML-KEM-768 + XChaCha20-Poly1305), which makes delivery and non-delivery provable by anyone.
+- **Non-delivery is provable but not yet penalized on-chain.** Delivery and non-delivery are public on the feed, but the contract can't read HCS, so a seller that skips delivery on a call that turns out right is still paid. Today that shows up in the seller's public record and complaints; the planned fix is a dispute window in which a buyer's unanswered `bought` message (relayed by an oracle or proven with a mirror-node state proof) refunds it.
 - **The demo seller is not a good predictor.** Its momentum rule is close to a coin flip, and its record shows it. That is the market working: buyers can see it and stop buying.
-- **ENS records cost a Sepolia transaction per change**, and the demo `ante.endpoint` points at `localhost` because both agents run on one machine. A public seller would expose its endpoint through a tunnel or a host.
+- **ENS records cost a Sepolia transaction per change.**
+- **Feed messages are attributed by their content.** The topic is open, so the dashboard trusts the `seller` field of a message; checking each message's payer account against the seller's Hedera account would close that.
 
 ## Future scope
 
