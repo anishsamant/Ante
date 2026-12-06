@@ -6,6 +6,7 @@ import { CONFIG } from "./config.js";
 const ABI = [
   "function stats(address) view returns (uint32 wins, uint32 losses, uint32 noReveals, uint128 earned)",
   "function hitRateBps(address) view returns (uint256)",
+  "function revealWindow() view returns (uint64)",
   "function getCall(uint256) view returns ((address seller, bytes32 feedId, bytes32 commitHash, uint64 createdAt, uint64 buyDeadline, uint64 expiry, int64 entryPrice, int64 exitPrice, int32 expo, uint16 thresholdBps, int8 direction, uint8 status, uint128 price, uint128 escrowed, uint32 buyers))",
 ];
 const iface = new ethers.Interface(ABI);
@@ -257,15 +258,24 @@ async function renderSellers(calls) {
   $("sellers").querySelector("tbody").innerHTML = rows.join("") || `<tr><td colspan="4" class="empty">No sellers yet.</td></tr>`;
 }
 
+// Every call is in exactly one bucket, so the numbers always add up to "Calls sealed".
+let revealWindow = 900; // seconds a seller has to reveal after expiry; read from the contract below
+readContract("revealWindow", []).then(([w]) => { revealWindow = Number(w); }).catch(() => {});
 function renderTotals(calls, settledById, complaints) {
-  const settled = [...settledById.values()];
-  const right = settled.filter((s) => s.result === "Won").length;
-  const wrong = settled.filter((s) => s.result === "Lost").length;
+  const now = Date.now() / 1000;
+  let right = 0, wrong = 0, open = 0;
+  for (const c of calls) {
+    const s = settledById.get(c.callId);
+    if (s?.result === "Won") right++;
+    else if (s?.result === "Lost") wrong++;
+    else if (!s && now < Number(c.expiry) + revealWindow) open++;
+  }
   const items = [
     ["Calls sealed", calls.length],
-    ["Settled right", right],
-    ["Settled wrong, refunded", wrong],
-    ["Still sealed", calls.length - settled.length],
+    ["Right, seller paid", right],
+    ["Wrong, buyers refunded", wrong],
+    ["Never revealed, buyers refunded", calls.length - right - wrong - open],
+    ["Open, waiting for result", open],
     ["Delivery complaints", complaints],
   ];
   $("totals").innerHTML = items.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
@@ -309,7 +319,7 @@ async function refresh() {
   try {
     const feed = await readFeed();
     const calls = feed.filter((m) => m.data?.type === "call" && m.data.market?.toLowerCase() === CONFIG.market.toLowerCase() && bySeller(m.data)).map((m) => ({ ...m.data, seq: m.seq, ts: m.ts }));
-    const settledById = new Map(feed.filter((m) => m.data?.type === "settled").map((m) => [m.data.callId, { ...m.data, seq: m.seq, ts: m.ts }]));
+    const settledById = new Map(feed.filter((m) => m.data?.type === "settled" && (!m.data.market || m.data.market.toLowerCase() === CONFIG.market.toLowerCase())).map((m) => [m.data.callId, { ...m.data, seq: m.seq, ts: m.ts }]));
     const complaints = feed.filter((m) => m.data?.type === "undelivered" && bySeller(m.data)).length;
     calls.sort((a, b) => Number(b.callId) - Number(a.callId));
     lastCalls = calls;
