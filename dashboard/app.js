@@ -48,8 +48,11 @@ const PAGE_SIZE = 10;
 let page = 1;
 let lastCalls = [];
 let lastSettled = new Map();
-$("newer").addEventListener("click", () => { page = Math.max(1, page - 1); renderPage(true); });
-$("older").addEventListener("click", () => { page += 1; renderPage(true); });
+const pagers = [...document.querySelectorAll(".pager")];
+for (const nav of pagers) {
+  nav.querySelector(".prev").addEventListener("click", () => { page = Math.max(1, page - 1); renderPage(true); });
+  nav.querySelector(".next").addEventListener("click", () => { page += 1; renderPage(true); });
+}
 
 const bySeller = (d) => !SELLER || d.ens?.toLowerCase() === SELLER || d.seller?.toLowerCase() === SELLER;
 
@@ -166,8 +169,9 @@ function slipHtml(call, settled, chain) {
     ${track}
     <div class="links">
       <a href="${CONFIG.hashscan}/transaction/${esc(call.tx)}" target="_blank" rel="noopener">Sealed on Hedera</a>
+      <a href="${CONFIG.hashscan}/transaction/${esc(call.ts)}/message" target="_blank" rel="noopener">Announcement (feed message ${esc(call.seq)})</a>
       ${settled ? `<a href="${CONFIG.hashscan}/transaction/${esc(settled.tx)}" target="_blank" rel="noopener">Settlement</a>` : ""}
-      <a href="${CONFIG.hashscan}/topic/${CONFIG.topic}" target="_blank" rel="noopener">Feed message ${esc(call.seq)}</a>
+      ${settled?.ts ? `<a href="${CONFIG.hashscan}/transaction/${esc(settled.ts)}/message" target="_blank" rel="noopener">Result (feed message ${esc(settled.seq)})</a>` : ""}
     </div>
   </li>`;
 }
@@ -227,10 +231,14 @@ async function renderPage(scroll = false) {
     }
     seen = new Set(shown.map((c) => c.callId));
   }
-  $("pager").hidden = lastCalls.length <= PAGE_SIZE;
-  $("page-info").textContent = `Page ${page} of ${pages}, ${lastCalls.length} calls`;
-  $("newer").disabled = page <= 1;
-  $("older").disabled = page >= pages;
+  const from = lastCalls.length ? (page - 1) * PAGE_SIZE + 1 : 0;
+  const to = Math.min(page * PAGE_SIZE, lastCalls.length);
+  for (const nav of pagers) {
+    nav.hidden = lastCalls.length <= PAGE_SIZE;
+    nav.querySelector(".page-info").textContent = `${from}–${to} of ${lastCalls.length} calls, newest first`;
+    nav.querySelector(".prev").disabled = page <= 1;
+    nav.querySelector(".next").disabled = page >= pages;
+  }
   if (scroll) $("calls-title").scrollIntoView({ block: "start" });
 }
 
@@ -238,7 +246,7 @@ async function refresh() {
   try {
     const feed = await readFeed();
     const calls = feed.filter((m) => m.data?.type === "call" && m.data.market?.toLowerCase() === CONFIG.market.toLowerCase() && bySeller(m.data)).map((m) => ({ ...m.data, seq: m.seq, ts: m.ts }));
-    const settledById = new Map(feed.filter((m) => m.data?.type === "settled").map((m) => [m.data.callId, m.data]));
+    const settledById = new Map(feed.filter((m) => m.data?.type === "settled").map((m) => [m.data.callId, { ...m.data, seq: m.seq, ts: m.ts }]));
     const complaints = feed.filter((m) => m.data?.type === "undelivered" && bySeller(m.data)).length;
     calls.sort((a, b) => Number(b.callId) - Number(a.callId));
     lastCalls = calls;

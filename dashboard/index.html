@@ -30,11 +30,14 @@
         <h2 id="calls-title">Calls</h2>
         <p class="status" id="status" role="status">Loading the call feed from Hedera…</p>
       </div>
+      <nav class="pager" aria-label="Call pages, top" hidden>
+        <span class="page-info"></span>
+        <span class="page-buttons"><button type="button" class="prev">Previous</button><button type="button" class="next">Next</button></span>
+      </nav>
       <ol class="slips" id="slips"></ol>
-      <nav class="pager" id="pager" aria-label="Call pages" hidden>
-        <button type="button" id="newer">Newer calls</button>
-        <span id="page-info"></span>
-        <button type="button" id="older">Older calls</button>
+      <nav class="pager" aria-label="Call pages, bottom" hidden>
+        <span class="page-info"></span>
+        <span class="page-buttons"><button type="button" class="prev">Previous</button><button type="button" class="next">Next</button></span>
       </nav>
     </section>
 
