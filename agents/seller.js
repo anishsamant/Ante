@@ -122,7 +122,6 @@ async function makeCall() {
     expiry: expiry.toString(),
     commitHash,
     entry: { price: p0.price.toString(), expo: p0.expo, publishTime: p0.publishTime.toString() },
-    endpoint: ENDPOINT,
     tx: tx.hash,
   });
   log(`  announced on HCS ${TOPIC || "(mock)"} seq ${seq}`);
