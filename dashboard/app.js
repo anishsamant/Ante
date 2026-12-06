@@ -148,7 +148,7 @@ function slipHtml(call, settled, chain) {
     const exit = settled?.exit?.price ?? (chain && Number(chain.exitPrice) ? chain.exitPrice : null);
     claim = `<p class="claim">ETH ${dir > 0 ? "up" : "down"} at least ${(bps / 100).toFixed(2)}% by ${clock(call.expiry)}. Needed ${usd(target, expo)}${exit != null ? `, was ${usd(exit, expo)}` : ""}.</p>`;
     track = `<div class="track">${trackSvg(call.entry.price, target, exit, expo, dir)}
-      <p class="legend"><span class="k-entry">Entry ${usd(call.entry.price, expo)}</span><span class="k-target">Needed ${usd(target, expo)}</span>${exit != null ? `<span class="k-exit">At expiry ${usd(exit, expo)}</span>` : ""}</p></div>`;
+      <p class="legend"><span class="k-entry">Entry ${usd(call.entry.price, expo)}</span><span class="k-target">Needed ${usd(target, expo)}</span><span class="k-zone">Winning zone</span>${exit != null ? `<span class="k-exit">At expiry ${usd(exit, expo)}</span>` : ""}</p></div>`;
   } else {
     claim = `<p class="claim sealed">The prediction is sealed. Only buyers see it until expiry. <span class="seal-hash" title="${esc(call.commitHash)}">Seal ${esc(call.commitHash.slice(0, 10))}…${esc(call.commitHash.slice(-6))}</span></p>`;
   }
