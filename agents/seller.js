@@ -44,7 +44,7 @@ const history = []; // recent {t, price} samples
 
 async function samplePrice() {
   const p = await latestPrice();
-  history.push({ t: Number(p.publishTime), price: Number(p.price) * 10 ** p.expo });
+  if (history.at(-1)?.t !== Number(p.publishTime)) history.push({ t: Number(p.publishTime), price: Number(p.price) * 10 ** p.expo });
   while (history.length > 120) history.shift();
   return p;
 }
@@ -62,7 +62,7 @@ async function llmDecision() {
   const prompt =
     `You are a short-term ETH/USD trader. Recent prices (unix time: USD):\n${series}\n\n` +
     `Predict the move over the next ${Math.round(CALL_SECONDS / 60)} minutes. ` +
-    `Reply with JSON only: {"direction":"up"|"down","thresholdBps":<integer 25-100>,"reason":"<short>"}`;
+    `Reply with JSON only: {"direction":"up"|"down","thresholdBps":<integer 25-100>,"reason":"<one sentence, at most 20 words>"}`;
   try {
     let text;
     if (key.startsWith("sk-ant")) {
@@ -87,7 +87,7 @@ async function llmDecision() {
     }
     const j = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
     const bps = Math.min(100, Math.max(25, Math.round(Number(j.thresholdBps) || 25)));
-    return { direction: j.direction === "down" ? -1 : 1, thresholdBps: bps, reason: `LLM: ${String(j.reason || "").slice(0, 160)}` };
+    return { direction: j.direction === "down" ? -1 : 1, thresholdBps: bps, reason: `LLM: ${((r) => (r.length > 300 ? r.slice(0, r.lastIndexOf(" ", 300)) + "…" : r))(String(j.reason || ""))}` };
   } catch (e) {
     log(`LLM unavailable (${e.message}); using momentum rule`);
     return null;
@@ -284,7 +284,16 @@ async function main() {
   if (DEMO_SKIP_DELIVERY) log("  DEMO MODE: takes payment but does not deliver");
   if (DEMO_WITHHOLD_KEYS) log("  DEMO MODE: withholds delivery keys at settlement");
   app.listen(PORT, () => log(`  delivering calls on HCS, encrypted to each buyer (HTTP fallback at ${ENDPOINT}/reveal/:callId)`));
-  for (let i = 0; i < 3; i++) await samplePrice();
+  // seed the last 5 minutes of Pyth prices (one every 30 s) so the first decision uses real movement
+  const start = Math.floor(Date.now() / 1000);
+  for (let k = 10; k >= 1; k--) {
+    try {
+      const p = await priceAt(start - k * 30);
+      if (history.at(-1)?.t !== Number(p.publishTime)) history.push({ t: Number(p.publishTime), price: Number(p.price) * 10 ** p.expo });
+    } catch { /* skip a missing point */ }
+  }
+  log(`  loaded ${history.length} recent prices from Pyth`);
+  await samplePrice();
   await tick();
   setInterval(tick, Number(process.env.TICK_MS || 10_000));
 }
