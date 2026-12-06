@@ -1,12 +1,14 @@
 // Ante buyer agent.
 // Loop: read the HCS call feed -> check the seller on ENS and its on-chain record -> buy within budget ->
-// fetch the hidden call and verify it against the sealed hash -> claim refunds for wrong or unrevealed calls.
+// announce the purchase with its public key -> receive the call on the feed, encrypted to it, and verify it
+// against the sealed hash -> complain publicly if it never arrives -> claim refunds for wrong or unrevealed calls.
 //   node buyer.js
 const fs = require("fs");
 const path = require("path");
 const { ethers, dep, wallet, market, chainTime, scale, STATUS, stateDir } = require("./lib/config");
 const hcs = require("./lib/hcs");
 const { readProfile } = require("./lib/ens");
+const { decryptAsBuyer, buyerKey } = require("./lib/delivery");
 
 const TOPIC = process.env.HCS_TOPIC_ID;
 const MIN_HITRATE_BPS = Number(process.env.BUYER_MIN_HITRATE_BPS || 3000); // trust sellers right >= 30% of the time
@@ -14,6 +16,7 @@ const BOOTSTRAP_CALLS = Number(process.env.BUYER_BOOTSTRAP_CALLS || 3); // try n
 const MAX_PRICE_TINYBAR = BigInt(process.env.BUYER_MAX_PRICE_TINYBAR || 200_000_000); // 2 HBAR per call
 const BUDGET_TINYBAR = BigInt(process.env.BUYER_BUDGET_TINYBAR || 2_000_000_000); // 20 HBAR at risk at once
 const POLL_MS = Number(process.env.BUYER_POLL_MS || 5_000);
+const DELIVERY_GRACE_SEC = BigInt(process.env.BUYER_DELIVERY_GRACE_SEC || 120); // after the buy deadline
 
 const buyer = wallet("BUYER_PRIVATE_KEY");
 const cm = market(buyer);
@@ -67,12 +70,7 @@ async function consider(msg) {
     return skip("ENS name does not resolve to the seller's address");
   }
 
-  // 2. Discovery: the delivery endpoint comes from the seller's ENS `ante.endpoint` record (controlled
-  //    by the name's owner), not from the feed message, which anyone could post.
-  const endpoint = (profile.texts["ante.endpoint"] || profile.texts.url || "").replace(/\/$/, "");
-  if (!endpoint) return skip("ENS name has no ante.endpoint record to fetch calls from");
-
-  // 3. Reputation: the seller's record lives in the contract, where only settlements can change it.
+  // 2. Reputation: the seller's record lives in the contract, where only settlements can change it.
   const s = await cm.stats(msg.seller);
   const total = Number(s.wins) + Number(s.losses) + Number(s.noReveals);
   const hit = Number(await cm.hitRateBps(msg.seller));
@@ -81,7 +79,7 @@ async function consider(msg) {
     return skip(`record ${record} is below ${MIN_HITRATE_BPS / 100}%`);
   }
 
-  // 4. Budget.
+  // 3. Budget.
   const price = BigInt(msg.priceTinybar);
   if (price > MAX_PRICE_TINYBAR) return skip(`price ${Number(price) / 1e8} HBAR too high`);
   if (atRisk() + price > BUDGET_TINYBAR) return skip("budget full");
@@ -90,36 +88,53 @@ async function consider(msg) {
   log(`BUY ${tag} for ${Number(price) / 1e8} HBAR: ${why}`);
   const tx = await cm.buy(id, { value: price * scale });
   await tx.wait();
-  state.bought[id] = { seller: msg.seller, ens: msg.ens, endpoint, commitHash: msg.commitHash, expiry: msg.expiry, price: price.toString(), tx: tx.hash, attempts: 0 };
+  state.bought[id] = { seller: msg.seller, ens: msg.ens, commitHash: msg.commitHash, buyDeadline: msg.buyDeadline, expiry: msg.expiry, price: price.toString(), tx: tx.hash };
   save();
   log(`  paid into escrow (tx ${tx.hash})`);
+  // Tell the seller where to deliver: our public key, which anyone can check belongs to our address.
+  const seq = await hcs.publish(hcsClient, TOPIC, { type: "bought", market: dep.market.address, callId: id, seller: msg.seller, buyer: buyer.address, publicKey: buyer.signingKey.compressedPublicKey, tx: tx.hash });
+  log(`  announced the purchase on HCS (seq ${seq}); waiting for the encrypted delivery`);
 }
 
-// ---------- getting the hidden call ----------
-async function fetchReveal(id, b) {
-  b.attempts += 1;
+// ---------- receiving the call ----------
+async function receiveDelivery(m) {
+  const d = m.data;
+  const b = state.bought[d.callId];
+  if (!b || b.skipped || b.reveal || d.buyer?.toLowerCase() !== buyer.address.toLowerCase()) return;
   try {
-    const msg = `Ante reveal request\nmarket:${dep.market.address.toLowerCase()}\ncall:${id}`;
-    const sig = await buyer.signMessage(msg);
-    const res = await fetch(`${b.endpoint}/reveal/${id}?buyer=${buyer.address}&sig=${sig}`);
-    if (!res.ok) throw new Error(`seller replied ${res.status}`);
-    const r = await res.json();
-    const c = await cm.getCall(id);
+    const r = decryptAsBuyer(buyer.signingKey, d);
+    const c = await cm.getCall(d.callId);
     const check = await cm.commitmentOf(c.seller, c.feedId, r.direction, r.thresholdBps, r.salt);
-    if (check !== b.commitHash) throw new Error("reveal does not match the sealed hash");
+    if (check !== b.commitHash) throw new Error("delivered call does not match the sealed hash");
     b.reveal = r;
+    b.deliverySeq = m.seq;
+    b.deliveryKey = buyerKey(buyer.signingKey, d); // the same key the seller holds; lets us prove the delivery later
     const target = (Number(c.entryPrice) * 10 ** Number(c.expo) * (1 + (r.direction * r.thresholdBps) / 10_000)).toFixed(2);
-    log(`  call #${id} delivered and verified: ETH ${r.direction > 0 ? "UP" : "DOWN"} >= ${r.thresholdBps / 100}% (target $${target})`);
+    log(`  call #${d.callId} delivered on HCS (seq ${m.seq}) and verified: ETH ${r.direction > 0 ? "UP" : "DOWN"} >= ${r.thresholdBps / 100}% (target $${target})`);
   } catch (e) {
-    if (b.attempts === 6 && !b.complained) {
-      // Public, timestamped record that this seller took payment and did not deliver.
-      b.complained = true;
-      await hcs.publish(hcsClient, TOPIC, { type: "undelivered", market: dep.market.address, callId: id, seller: b.seller, ens: b.ens, buyer: buyer.address, reason: e.message });
-      log(`  call #${id} NOT delivered after 6 tries (${e.message}); posted a public complaint to HCS`);
-    } else if (b.attempts < 6) {
-      log(`  call #${id} reveal pending: ${e.message}`);
-    }
+    log(`  call #${d.callId} delivery at seq ${m.seq} rejected: ${e.message}`);
   }
+}
+
+// After settlement the seller should publish each delivery's key. If ours is missing, we publish it:
+// ECDH gives the buyer the same key, so the delivery can be audited either way.
+async function publishKeyIfWithheld(m) {
+  const d = m.data;
+  const b = state.bought[d.callId];
+  if (!b?.deliveryKey || b.keyPublished) return;
+  const mine = (d.deliveryKeys || []).some((k) => k.buyer.toLowerCase() === buyer.address.toLowerCase());
+  b.keyPublished = true;
+  if (mine) return;
+  const seq = await hcs.publish(hcsClient, TOPIC, { type: "deliveryKey", market: dep.market.address, callId: d.callId, seller: b.seller, buyer: buyer.address, key: b.deliveryKey });
+  log(`  seller withheld the key for call #${d.callId}; published ours so anyone can check the delivery (seq ${seq})`);
+}
+
+async function complainIfLate(id, b, now) {
+  if (!b.buyDeadline || b.reveal || b.complained || now <= BigInt(b.buyDeadline) + DELIVERY_GRACE_SEC) return;
+  // Public, timestamped record that this seller took payment and did not deliver.
+  b.complained = true;
+  const seq = await hcs.publish(hcsClient, TOPIC, { type: "undelivered", market: dep.market.address, callId: id, seller: b.seller, ens: b.ens, buyer: buyer.address });
+  log(`  call #${id} was NOT delivered; posted a public complaint to HCS (seq ${seq})`);
 }
 
 // ---------- refunds ----------
@@ -152,13 +167,15 @@ async function tick() {
     const msgs = await hcs.readSince(TOPIC, state.lastSeq);
     for (const m of msgs) {
       if (m.data?.type === "call") await consider(m.data).catch((e) => log(`buy #${m.data.callId} failed: ${e.shortMessage || e.message}`));
+      if (m.data?.type === "delivery") await receiveDelivery(m);
+      if (m.data?.type === "settled") await publishKeyIfWithheld(m).catch((e) => log(`key publish failed: ${e.message}`));
       state.lastSeq = m.seq;
     }
     if (msgs.length) save();
     const now = await chainTime();
     for (const [id, b] of Object.entries(state.bought)) {
       if (b.closed) continue;
-      if (!b.reveal && !b.complained) await fetchReveal(id, b);
+      await complainIfLate(id, b, now).catch((e) => log(`complaint #${id} failed: ${e.message}`));
       if (now > BigInt(b.expiry)) await closeOut(id, b).catch((e) => log(`close #${id} failed: ${e.shortMessage || e.message}`));
     }
     save();
