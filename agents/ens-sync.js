@@ -8,6 +8,7 @@ const { readProfile, writeTexts } = require("./lib/ens");
 const NAME = process.env.ENS_SELLER_NAME;
 const ENDPOINT = process.env.SELLER_ENDPOINT || `http://localhost:${process.env.SELLER_PORT || 8787}`;
 const EVERY_MS = Number(process.env.ENS_SYNC_MS || 30_000);
+const DASHBOARD_URL = (process.env.DASHBOARD_URL || "https://ante-delta.vercel.app").replace(/\/$/, "");
 const seller = wallet("SELLER_PRIVATE_KEY");
 const cm = market();
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
@@ -19,7 +20,8 @@ async function wanted() {
   const hit = Number(await cm.hitRateBps(seller.address));
   const total = Number(s.wins) + Number(s.losses) + Number(s.noReveals);
   return {
-    url: ENDPOINT,
+    url: `${DASHBOARD_URL}/?seller=${NAME}`, // for people: this seller's page on the dashboard
+    "ante.endpoint": ENDPOINT, // for buyer agents: where to fetch a call after paying
     description: "Ante seller agent: pay-only-if-right ETH/USD calls",
     "ante.market": `hedera-testnet:${dep.market.address}`,
     "ante.stats": JSON.stringify({ wins: Number(s.wins), losses: Number(s.losses), noReveals: Number(s.noReveals), hitRateBps: hit }),
